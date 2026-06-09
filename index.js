@@ -1,104 +1,121 @@
-// Open Payments Client Tutorial - Workshop
-// Goal make a peer to peer payment between two wallet addresses using test wallet
+/**
+ * This script sets up an incoming payment on a receiving wallet address,
+ * and creates two outgoing payments on the sending wallet address.
+ *
+ * One of the steps will be asking for an outgoing payment grant for the sending wallet address.
+ * Since this needs user interaction, you will need to navigate to the URL, and accept the interactive grant.
+ *
+ * To start, please add the variables for configuring the client & the wallet addresses for the payment.
+ */
 
 import {
   createAuthenticatedClient,
-  isFinalizedGrant,
+  isFinalizedGrantWithAccessToken,
+  isPendingGrant,
 } from "@interledger/open-payments";
-import { read } from "fs";
 import readline from "readline/promises";
 
 (async () => {
+  const readlineInterface = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+
+  const promptNextStep = () =>
+    readlineInterface.question(`\nPress enter for next step...\n`);
+
+  // Client configuration
+  const PRIVATE_KEY_PATH = "private.key";
+  const KEY_ID = "";
+
+  // Make sure the wallet addresses starts with https:// (not $)
+  const CLIENT_WALLET_ADDRESS_URL = "";
+  const SENDING_WALLET_ADDRESS_URL = "";
+  const RECEIVING_WALLET_ADDRESS_URL = "";
+
+  // 1. Create client
+
   const client = await createAuthenticatedClient({
-    walletAddressUrl: "PASTE YOUR CLIENT WA",
-    privateKey: "private.key",
-    keyId: "PASTE YOUR KEYID",
+    walletAddressUrl: CLIENT_WALLET_ADDRESS_URL,
+    keyId: KEY_ID,
+    privateKey: PRIVATE_KEY_PATH,
   });
 
-  // 1. Fetch sender and receiver address
-  const senderWA = await client.walletAddress.get({
-    url: "PASTE YOUR SENDER WA",
+  console.log("Initialized client", {
+    CLIENT_WALLET_ADDRESS_URL,
   });
 
-  const receiverWA = await client.walletAddress.get({
-    url: "PASTE YOUR RECEIVER WA",
+  await promptNextStep();
+
+  // 2. Get wallet addresses
+  const sendingWalletAddress = await client.walletAddress.get({
+    url: SENDING_WALLET_ADDRESS_URL,
+  });
+  const receivingWalletAddress = await client.walletAddress.get({
+    url: RECEIVING_WALLET_ADDRESS_URL,
   });
 
-  console.log({ senderWA, receiverWA });
-  // 2. Get a grant for an incoming payment
+  console.log("Got wallet addresses", {
+    receivingWalletAddress,
+    sendingWalletAddress,
+  });
 
+  await promptNextStep();
+
+  // 3. Get incoming payment grant
   const incomingPaymentGrant = await client.grant.request(
     {
-      url: receiverWA.authServer,
+      url: receivingWalletAddress.authServer,
     },
     {
       access_token: {
-        access: [{ type: "incoming-payment", actions: ["create"] }],
+        access: [
+          {
+            type: "incoming-payment",
+            actions: ["create"],
+          },
+        ],
       },
-    }
+    },
   );
 
-  if (!isFinalizedGrant(incomingPaymentGrant)) {
-    throw new Error("Expected finalized grant");
+  if (!isFinalizedGrantWithAccessToken(incomingPaymentGrant)) {
+    throw new Error("Expected finalized incoming payment grant");
   }
 
-  console.log({ incomingPaymentGrant });
-  // 3. Create an incoming payment for the receiver
+  console.log("Got incoming payment grant", incomingPaymentGrant);
 
-  const incominPayment = await client.incomingPayment.create(
+  await promptNextStep();
+
+  // 4. Create incoming payment on receiver's wallet address
+  const totalAmount = 5000;
+
+  const incomingPayment = await client.incomingPayment.create(
     {
-      url: receiverWA.resourceServer,
+      url: receivingWalletAddress.resourceServer,
       accessToken: incomingPaymentGrant.access_token.value,
     },
     {
-      walletAddress: receiverWA.id,
+      walletAddress: receivingWalletAddress.id,
+      metadata: {
+        description: "Book order",
+      },
       incomingAmount: {
-        value: "10000",
-        assetCode: receiverWA.assetCode,
-        assetScale: receiverWA.assetScale,
+        assetCode: receivingWalletAddress.assetCode,
+        assetScale: receivingWalletAddress.assetScale,
+        value: totalAmount.toString(),
       },
-    }
-  );
-
-  console.log({ incominPayment });
-  // 4. Get a grant for a quote
-
-  const quoteGrant = await client.grant.request(
-    {
-      url: senderWA.authServer,
     },
-    {
-      access_token: {
-        access: [{ type: "quote", actions: ["create"] }],
-      },
-    }
   );
 
-  if (!isFinalizedGrant(quoteGrant)) {
-    throw new Error("Expected finalized grant");
-  }
+  console.log("Created incoming payment", incomingPayment);
 
-  console.log({ quoteGrant });
-  // 5. Create a quote for the sender
+  await promptNextStep();
 
-  const quote = await client.quote.create(
-    {
-      url: senderWA.resourceServer,
-      accessToken: quoteGrant.access_token.value,
-    },
-    {
-      walletAddress: senderWA.id,
-      receiver: incominPayment.id,
-      method: "ilp",
-    }
-  );
-
-  console.log({ quote });
-  // 6. Get a grant for an outgoing payment
-
+  // 5. Create & accept outgoing payment grant on sender's wallet address
   const outgoingPaymentGrant = await client.grant.request(
     {
-      url: senderWA.authServer,
+      url: sendingWalletAddress.authServer,
     },
     {
       access_token: {
@@ -107,47 +124,92 @@ import readline from "readline/promises";
             type: "outgoing-payment",
             actions: ["create"],
             limits: {
-              debitAmount: quote.debitAmount,
+              debitAmount: {
+                assetCode: sendingWalletAddress.assetCode,
+                assetScale: sendingWalletAddress.assetScale,
+                value: totalAmount.toString(),
+              },
             },
-            identifier: senderWA.id,
+            identifier: sendingWalletAddress.id,
           },
         ],
       },
       interact: {
         start: ["redirect"],
       },
-    }
+    },
   );
 
-  console.log({ outgoingPaymentGrant });
-  // 7. (Go through user interaction)
+  if (!isPendingGrant(outgoingPaymentGrant)) {
+    throw new Error("Expected pending grant");
+  }
 
-  await readline
-    .createInterface({ input: process.stdin, output: process.stdout })
-    .question("Accept my click on idp");
-  // 8. Continue outgoing payment grant
+  console.log("Got pending outgoing payment grant", outgoingPaymentGrant);
 
-  const finalizeGrant = await client.grant.continue({
+  await promptNextStep();
+
+  // 6. Continue outgoing payment grant
+  const finalizedOutgoingPaymentGrant = await client.grant.continue({
     url: outgoingPaymentGrant.continue.uri,
     accessToken: outgoingPaymentGrant.continue.access_token.value,
   });
 
-  if (!isFinalizedGrant(finalizeGrant)) {
+  if (!isFinalizedGrantWithAccessToken(finalizedOutgoingPaymentGrant)) {
     throw new Error("Expected finalized grant");
   }
-  console.log({ finalizeGrant });
-  // 9. Create outgoing payment for sender
 
-  const outgoingPayment = await client.outgoingPayment.create(
-    {
-      url: senderWA.resourceServer,
-      accessToken: finalizeGrant.access_token.value,
-    },
-    {
-      walletAddress: senderWA.id,
-      quoteId: quote.id,
-    }
+  console.log(
+    "Got finalized outgoing payment grant",
+    finalizedOutgoingPaymentGrant,
   );
 
-  console.log({ outgoingPayment });
+  await promptNextStep();
+
+  // 7. Create first outgoing payment
+  const outgoingPayment = await client.outgoingPayment.create(
+    {
+      url: sendingWalletAddress.resourceServer,
+      accessToken: finalizedOutgoingPaymentGrant.access_token.value,
+    },
+    {
+      walletAddress: sendingWalletAddress.id,
+      incomingPayment: incomingPayment.id,
+      debitAmount: {
+        assetCode: sendingWalletAddress.assetCode,
+        assetScale: sendingWalletAddress.assetScale,
+        value: (totalAmount / 2).toString(),
+      },
+      metadata: {
+        description: "First payment (for book one)",
+      },
+    },
+  );
+
+  console.log("Created outgoing payment", outgoingPayment);
+
+  await promptNextStep();
+
+  // 8. Create second outgoing payment
+  const outgoingPayment2 = await client.outgoingPayment.create(
+    {
+      url: sendingWalletAddress.resourceServer,
+      accessToken: finalizedOutgoingPaymentGrant.access_token.value,
+    },
+    {
+      walletAddress: sendingWalletAddress.id,
+      incomingPayment: incomingPayment.id,
+      debitAmount: {
+        assetCode: sendingWalletAddress.assetCode,
+        assetScale: sendingWalletAddress.assetScale,
+        value: (totalAmount / 2).toString(),
+      },
+      metadata: {
+        description: "Second payment (for book two)",
+      },
+    },
+  );
+
+  console.log("Created second outgoing payment", outgoingPayment2);
+
+  process.exit();
 })();

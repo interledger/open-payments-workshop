@@ -4,9 +4,9 @@ Open Payments flow showcased for a simple workshop
 
 This script sends money between two wallet addresses, using the [Open Payments API](https://openpayments.dev).
 
-The script creates an incoming payment on the receiving wallet address, and a quote on the sending wallet address (after getting grants for both). It also creates an interactive outgoing payment grant, which will require user interaction.
-
-The script then finalizes the grant (after it's accepted interactively via the browser), and creates the outgoing payment.
+This script sets up an incoming payment on a receiving wallet address, and creates two outgoing payments on the sending wallet address.
+It also creates an interactive outgoing payment grant, which will require user interaction.
+The script then finalizes the grant (after it's accepted interactively via the browser), and creates two outgoing payments.
 
 ### Steps
 
